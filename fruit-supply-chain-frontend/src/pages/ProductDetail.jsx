@@ -29,7 +29,7 @@ import debounce from "lodash/debounce";
 // Định nghĩa hằng số
 const API_URL = "http://localhost:3000";
 const SHIPPING_FEE = 14;
-const OPENCAGE_API_KEY = "71eedb55387e4304b5cc8d19af2d8525";
+const OPENCAGE_API_KEY = "fe61468a88204a37a586c9c824dc777b";
 
 const ProductDetail = () => {
   const { listingId } = useParams();
@@ -113,8 +113,9 @@ const ProductDetail = () => {
     try {
       setLoading(true);
       setMessage({ type: "", text: "" });
+      console.log("Lấy chi tiết sản phẩm cho listingId:", listingId);
 
-      // Đồng bộ dữ liệu với blockchain trước khi lấy chi tiết sản phẩm
+      // Đồng bộ dữ liệu với blockchain
       const syncResponse = await axios.post(
         `${API_URL}/sync-product`,
         { listingId: listingId },
@@ -122,7 +123,7 @@ const ProductDetail = () => {
       );
       console.log("Kết quả đồng bộ:", syncResponse.data);
 
-      // Lấy chi tiết sản phẩm sau khi đồng bộ
+      // Lấy chi tiết sản phẩm
       const response = await axios.get(
         `${API_URL}/product-detail/${listingId}`,
         { headers: { "x-ethereum-address": account } }
@@ -130,12 +131,9 @@ const ProductDetail = () => {
       const productData = response.data;
       setProduct(productData);
 
-      // Kiểm tra trạng thái khả dụng
-      let available =
-        productData.status === "Available" && productData.quantity > 0;
+      let available = productData.status === "Available" && productData.quantity > 0;
 
       if (contract) {
-        // Kiểm tra trạng thái blockchain
         const productResponse = await contract.methods
           .getListedProduct(listingId)
           .call();
@@ -144,7 +142,6 @@ const ProductDetail = () => {
         const blockchainQuantity = parseInt(productResponse.quantity);
         const isActive = productResponse.isActive;
 
-        // Cập nhật trạng thái dựa trên blockchain
         if (!isActive || blockchainQuantity === 0) {
           available = false;
           setProduct({
@@ -153,7 +150,6 @@ const ProductDetail = () => {
             quantity: 0,
           });
         } else if (blockchainQuantity !== productData.quantity) {
-          // Nếu blockchain và cơ sở dữ liệu không khớp, cập nhật lại
           available = isActive && blockchainQuantity > 0;
           setProduct({
             ...productData,
@@ -177,9 +173,10 @@ const ProductDetail = () => {
             </>
           ),
         });
+      } else {
+        setMessage({ type: "success", text: "Sản phẩm khả dụng!" });
       }
 
-      // Lấy đánh giá
       const ratingResponse = await axios.get(
         `${API_URL}/products/${listingId}/rating`
       );
@@ -201,7 +198,19 @@ const ProductDetail = () => {
       }
     } catch (err) {
       console.error("Lỗi khi tải chi tiết sản phẩm:", err);
-      setError("Không thể tải thông tin sản phẩm. Vui lòng thử lại sau.");
+      let errorMessage = "Không thể tải thông tin sản phẩm. Vui lòng thử lại sau.";
+      if (err.response) {
+        errorMessage =
+          err.response.data.message || err.response.data.error || errorMessage;
+        if (err.response.data.details) {
+          errorMessage += ` Chi tiết: ${err.response.data.details}`;
+        }
+        if (err.response.data.suggestion) {
+          errorMessage += ` Gợi ý: ${err.response.data.suggestion}`;
+        }
+      }
+      setError(errorMessage);
+      setIsAvailable(false);
     } finally {
       setLoading(false);
     }
@@ -444,12 +453,24 @@ const ProductDetail = () => {
             value: totalPriceInWei,
           });
 
+        const gasPrice = await web3.eth.getGasPrice();
         const transactionResult = await contract.methods
           .purchaseProduct(product.listing_id, quantityToBuy)
           .send({
             from: account,
             value: totalPriceInWei,
             gas: Math.floor(Number(gasEstimate) * 1.5),
+            gasPrice: gasPrice,
+          })
+          .on("transactionHash", (hash) => {
+            console.log("Giao dịch mua gửi đi, hash:", hash);
+          })
+          .on("receipt", (receipt) => {
+            console.log("Giao dịch mua thành công, receipt:", receipt);
+          })
+          .on("error", (error) => {
+            console.error("Lỗi giao dịch blockchain khi mua:", error);
+            throw new Error("Giao dịch mua thất bại: " + error.message);
           });
         transactionHash = transactionResult.transactionHash;
         buyData.transactionHash = transactionHash;

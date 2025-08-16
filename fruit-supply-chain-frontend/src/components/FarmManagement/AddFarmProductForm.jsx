@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from "react";
+// src/components/FarmManagement/AddFarmProductForm.jsx
+import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useWeb3 } from "../../contexts/Web3Context";
 import { addFruitProduct } from "../../services/fruitService";
@@ -24,68 +25,25 @@ import {
 import { useForm } from "react-hook-form";
 import "../FruitCatalog/CatalogStyles.css";
 import MetaMaskSDK from "@metamask/sdk";
-import { ethers } from "ethers";
 
-// Định nghĩa BACKEND_URL từ biến môi trường
+// ====== Config ======
 const BACKEND_URL =
   process.env.REACT_APP_BACKEND_URL || "http://localhost:3000";
-
-// Định nghĩa IPFS Gateway (Pinata)
 const IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
+const GEMINI_API_KEY = "AIzaSyDolGayJfWFtlPVn5Rn_ZgVC2WVf4TKCM8";
 
-// Cấu hình nhận diện hình ảnh
-const predictionConfig = {
-  "Dua Hau": {
-    endpoint: "https://serverless.roboflow.com/watermelon-xztju/5",
-    validClasses: ["ripe", "unripe"],
-  },
-  "Mang Cut": {
-    endpoint: "https://serverless.roboflow.com/mangosteen-fruit/1",
-    validClasses: ["ripe", "unripe"],
-    classMapping: { Ripe: "ripe", Un_Ripe: "unripe" },
-  },
-  "Trai Thanh Long": {
-    endpoint: "https://serverless.roboflow.com/thanh-long-detection-znzlc/3",
-    validClasses: ["ripe", "unripe"],
-    classMapping: { raw: "unripe" },
-  },
-  "Trai Xoai": {
-    endpoint: "https://serverless.roboflow.com/mango-fruit-iwvzr/2",
-    validClasses: ["ripe", "semiripe", "unripe"],
-    classMapping: { Ripe: "ripe", Semi_Un_Ripe: "semiripe", Un_Ripe: "unripe" },
-  },
-  "Vu Sua": {
-    endpoint: "https://serverless.roboflow.com/anh-vusua/1",
-    validClasses: ["ripe", "unripe"],
-    classMapping: { 0: "ripe", 1: "unripe" },
-  },
-  Thom: {
-    endpoint: "https://serverless.roboflow.com/pineapple-axcxg/1",
-    validClasses: ["ripe", "unripe", "semiripe"],
-    classMapping: { Ripe: "ripe", Semi_Ripe: "semiripe", Un_Ripe: "unripe" },
-  },
-};
+// Nhóm thực phẩm
+const FOOD_CATEGORIES = ["Rau", "Củ", "Quả", "Nấm", "Hạt", "Khác"];
 
-// Cập nhật fruitHashMapping với CID mới từ Pinata
-const fruitHashMapping = {
-  Thom: "bafkreialmzlmexrfgud3tp6kg3yced537auuvzioxzbjak44nxuhqg37gy",
-  "Vu Sua": "bafkreibqvvcnsclx4lk4mtbw3eczguyxp7xm3bky6t37bfifonlp2ihr3y",
-  "Dua Hau": "bafkreiez45cp5h5yuiqncthniqpbw6i45vvk24wiwfo2bonsvc2klmju4a",
-  "Mang Cut": "bafkreigvwkm5fh3izkrzodki3rdsnjcqdohbqhxf6v62wipvpajzejm22a",
-  "Trai Thanh Long":
-    "bafkreiaeqi66du64o4qk3wpptt4qwubr5niw3mulc7zh3di2ofwowkv2ki",
-  "Trai Xoai": "bafkreibwq5ir7riyrmy5zz7p2l2xukn2agx7gfh42yyplmdbui6lavr4ki",
-};
-
-// Khởi tạo MetaMask SDK
+// ====== MetaMask SDK ======
 const MMSDK = new MetaMaskSDK({
   dappMetadata: {
-    name: "Fruit Supply Chain",
+    name: "Chuỗi Cung Ứng Thực Phẩm",
     url: window.location.origin,
   },
 });
 
-// Hook xử lý Web3
+// ====== Web3 helpers ======
 const useWeb3Actions = () => {
   const {
     account,
@@ -125,211 +83,7 @@ const useWeb3Actions = () => {
   };
 };
 
-// Hook xử lý nhận diện hình ảnh
-const useImagePrediction = () => {
-  const [prediction, setPrediction] = useState(null);
-  const [predictionLoading, setPredictionLoading] = useState(false);
-  const [predictionError, setPredictionError] = useState(null);
-  const [formattedMessage, setFormattedMessage] = useState("");
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [fruitConfidences, setFruitConfidences] = useState({});
-
-  const predict = async (file, category) => {
-    setPredictionLoading(true);
-    setPredictionError(null);
-    setPrediction(null);
-    setFormattedMessage("");
-    setDialogOpen(false);
-
-    try {
-      const config = predictionConfig[category];
-      if (!config) {
-        throw new Error("Loại trái cây không được hỗ trợ nhận diện!");
-      }
-
-      const reader = new FileReader();
-      const base64Image = await new Promise((resolve) => {
-        reader.onloadend = () => resolve(reader.result.split(",")[1]);
-        reader.readAsDataURL(file);
-      });
-
-      console.log("Roboflow API Key:", process.env.REACT_APP_ROBOFLOW_API_KEY);
-      if (!process.env.REACT_APP_ROBOFLOW_API_KEY) {
-        throw new Error(
-          "API key cho Roboflow không được định nghĩa. Đảm bảo tệp .env nằm trong thư mục gốc của frontend (cùng cấp với package.json) và ứng dụng đã được khởi động lại."
-        );
-      }
-
-      console.log("Gửi yêu cầu đến Roboflow API:", config.endpoint);
-      const roboflowResponse = await axios({
-        method: "POST",
-        url: config.endpoint,
-        params: {
-          api_key: process.env.REACT_APP_ROBOFLOW_API_KEY,
-        },
-        data: base64Image,
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      });
-
-      const roboflowResult = roboflowResponse.data;
-      console.log("Phản hồi từ Roboflow API:", roboflowResult);
-
-      if (
-        !roboflowResult.predictions ||
-        roboflowResult.predictions.length === 0
-      ) {
-        throw new Error(
-          "Không nhận diện được trạng thái trái cây từ hình ảnh!"
-        );
-      }
-
-      const predictions = roboflowResult.predictions.map((pred) => {
-        let predictionResult = pred.class;
-        if (config.classMapping && config.classMapping[predictionResult]) {
-          predictionResult = config.classMapping[predictionResult];
-        }
-        if (!config.validClasses.includes(predictionResult)) {
-          console.log(
-            `Trạng thái không hợp lệ cho quả tại vị trí (${pred.x}, ${pred.y}): ${predictionResult}, sử dụng trạng thái mặc định: unripe`
-          );
-          predictionResult = "unripe";
-        }
-        return { ...pred, mappedClass: predictionResult };
-      });
-
-      const confidence =
-        predictions.length > 0
-          ? (predictions.reduce((sum, pred) => sum + pred.confidence, 0) /
-              predictions.length) *
-            100
-          : 0;
-      const roundedConfidence = confidence.toFixed(0);
-
-      setFruitConfidences((prev) => ({
-        ...prev,
-        [category]: roundedConfidence,
-      }));
-
-      let formattedMessage = `<div style="line-height: 1.5; max-height: 400px; overflow-y: auto;">`;
-      formattedMessage += `<strong style="color: #1976D2;">Hình ảnh chứa ${predictions.length} quả. Dưới đây là trạng thái và khuyến nghị bảo quản:</strong><br /><br />`;
-
-      for (let i = 0; i < predictions.length; i++) {
-        const pred = predictions[i];
-        const predictionResult = pred.mappedClass;
-        const confidence = pred.confidence.toFixed(2);
-
-        let recommendation = "";
-        let tip = "";
-        // Bỏ gọi Gemini API do lỗi mạng và cung cấp khuyến nghị mặc định
-        if (predictionResult === "ripe") {
-          recommendation =
-            "Bảo quản ở 5-7 độ C trong tủ lạnh, sử dụng trong vòng 3-5 ngày để giữ độ tươi.";
-          tip =
-            "Bọc kín bằng màng bọc thực phẩm để tránh mùi lan sang các thực phẩm khác.";
-        } else if (predictionResult === "unripe") {
-          recommendation =
-            "Để ở nhiệt độ phòng (25-30 độ C) trong 3-5 ngày để quả chín tự nhiên, tránh ánh nắng trực tiếp.";
-          tip =
-            "Đặt gần các loại trái cây như chuối hoặc táo để đẩy nhanh quá trình chín nhờ khí ethylene.";
-        } else if (predictionResult === "semiripe") {
-          recommendation =
-            "Để ở nhiệt độ phòng (25-30 độ C) trong 1-2 ngày để quả chín hoàn toàn, sau đó bảo quản ở 5-7 độ C trong tủ lạnh.";
-          tip = "Kiểm tra độ mềm của quả mỗi ngày để tránh chín quá mức.";
-        }
-
-        const confidenceAdvice =
-          confidence >= 0.85
-            ? `Với phần trăm cao (${(confidence * 100).toFixed(
-                0
-              )}%), bạn có thể yên tâm áp dụng phương pháp bảo quản này mà không cần kiểm tra thêm.`
-            : confidence >= 0.7
-            ? `Với phần trăm trung bình (${(confidence * 100).toFixed(
-                0
-              )}%), bạn nên kiểm tra thủ công để xác nhận trạng thái trước khi bảo quản.`
-            : `Với phần trăm thấp (${(confidence * 100).toFixed(
-                0
-              )}%), kết quả có thể không chính xác, hãy kiểm tra thủ công để xác nhận.`;
-
-        formattedMessage += `
-                  <strong style="color: #1976D2;">Quả ${i + 1}:</strong><br />
-                  Trạng thái: ${
-                    predictionResult === "ripe"
-                      ? "Đã chín"
-                      : predictionResult === "semiripe"
-                      ? "Chín một phần"
-                      : "Chưa chín"
-                  } (${(confidence * 100).toFixed(0)}%)<br />
-                  Khuyến nghị: ${recommendation}<br />
-                  Mẹo: ${tip}<br />
-                  Lời khuyên: ${confidenceAdvice}<br /><br />
-                `;
-      }
-
-      const hasRipe = predictions.some((pred) => pred.mappedClass === "ripe");
-      const hasUnripe = predictions.some(
-        (pred) =>
-          pred.mappedClass === "unripe" || pred.mappedClass === "semiripe"
-      );
-
-      if (hasRipe && hasUnripe) {
-        formattedMessage += `
-                  <strong style="color: #1976D2;">Hướng dẫn bổ sung:</strong><br />
-                  Hình ảnh chứa cả quả chín và chưa chín. Hãy tách các quả chín để bảo quản riêng trong tủ lạnh (5-7 độ C), và để các quả chưa chín ở nhiệt độ phòng (25-30 độ C) để tiếp tục chín tự nhiên.<br />
-                `;
-      }
-
-      formattedMessage += `</div>`;
-
-      setFormattedMessage(formattedMessage);
-      setDialogOpen(true);
-
-      const firstPrediction = predictions[0].mappedClass;
-      setPrediction(firstPrediction);
-      return firstPrediction;
-    } catch (error) {
-      let errorMessage =
-        "Không thể nhận diện hoặc tạo khuyến nghị: " + error.message;
-      if (error.response?.status === 401) {
-        errorMessage =
-          "Xác thực thất bại: API key không hợp lệ hoặc không được cung cấp. Kiểm tra biến REACT_APP_ROBOFLOW_API_KEY trong .env.";
-      } else if (error.response?.status === 429) {
-        errorMessage =
-          "Đã vượt giới hạn yêu cầu của Roboflow. Vui lòng thử lại sau.";
-      } else if (error.response?.status === 503) {
-        errorMessage = "Roboflow API đang quá tải. Vui lòng thử lại sau.";
-      } else if (error.message.includes("Network Error")) {
-        errorMessage =
-          "Lỗi mạng: Có thể do CORS. Kiểm tra quyền truy cập từ Roboflow.";
-      }
-      setPredictionError(errorMessage);
-      setFormattedMessage(errorMessage);
-      setDialogOpen(true);
-      return null;
-    } finally {
-      setPredictionLoading(false);
-    }
-  };
-
-  const formatConfidences = () => {
-    return Object.entries(fruitConfidences)
-      .map(([fruit, confidence]) => `${fruit}(${confidence}%)`)
-      .join(", ");
-  };
-
-  return {
-    prediction,
-    predictionLoading,
-    predictionError,
-    formattedMessage,
-    dialogOpen,
-    setDialogOpen,
-    predict,
-    fruitConfidences,
-    formatConfidences,
-  };
-};
-
-// Component Form
+// ====== Product form (UI) ======
 const ProductForm = ({
   register,
   errors,
@@ -337,20 +91,8 @@ const ProductForm = ({
   farms,
   product,
   imagePreview,
-  prediction,
-  predictionLoading,
-  predictionError,
-  formatConfidences,
+  fileInputRef,
 }) => {
-  const validFruits = [
-    "Thom",
-    "Vu Sua",
-    "Dua Hau",
-    "Mang Cut",
-    "Trai Thanh Long",
-    "Trai Xoai",
-  ];
-
   return (
     <Grid container spacing={2}>
       <Grid item xs={12}>
@@ -364,20 +106,23 @@ const ProductForm = ({
           InputLabelProps={{ shrink: true }}
         />
       </Grid>
+
       <Grid item xs={12}>
         <FormControl fullWidth variant="standard">
-          <InputLabel shrink>Loại trái cây</InputLabel>
+          <InputLabel shrink>Nhóm thực phẩm</InputLabel>
           <Select
-            {...register("category", { required: "Loại trái cây là bắt buộc" })}
+            {...register("category", {
+              required: "Nhóm thực phẩm là bắt buộc",
+            })}
             error={!!errors.category}
             defaultValue=""
           >
             <MenuItem value="" disabled>
-              Chọn loại trái cây
+              Chọn nhóm
             </MenuItem>
-            {validFruits.map((fruit) => (
-              <MenuItem key={fruit} value={fruit}>
-                {fruit}
+            {FOOD_CATEGORIES.map((c) => (
+              <MenuItem key={c} value={c}>
+                {c}
               </MenuItem>
             ))}
           </Select>
@@ -386,6 +131,26 @@ const ProductForm = ({
           )}
         </FormControl>
       </Grid>
+
+      <Grid item xs={12}>
+        <FormControl fullWidth variant="standard">
+          <InputLabel shrink>Chất lượng</InputLabel>
+          <Select
+            {...register("quality", { required: "Chất lượng là bắt buộc" })}
+            error={!!errors.quality}
+            defaultValue="A"
+          >
+            <MenuItem value="A">A</MenuItem>
+            <MenuItem value="B">B</MenuItem>
+            <MenuItem value="C">C</MenuItem>
+            <MenuItem value="standard">Tiêu chuẩn</MenuItem>
+          </Select>
+          {errors.quality && (
+            <Typography color="error">{errors.quality.message}</Typography>
+          )}
+        </FormControl>
+      </Grid>
+
       <Grid item xs={12}>
         <TextField
           fullWidth
@@ -401,10 +166,11 @@ const ProductForm = ({
           InputLabelProps={{ shrink: true }}
         />
       </Grid>
+
       <Grid item xs={12}>
         <TextField
           fullWidth
-          label="Nhập số lượng (hộp)"
+          label="Nhập số lượng (đơn vị/hộp)"
           type="number"
           {...register("quantity", {
             required: "Số lượng là bắt buộc",
@@ -416,6 +182,7 @@ const ProductForm = ({
           InputLabelProps={{ shrink: true }}
         />
       </Grid>
+
       <Grid item xs={12}>
         <TextField
           fullWidth
@@ -429,6 +196,7 @@ const ProductForm = ({
           rows={2}
         />
       </Grid>
+
       <Grid item xs={12}>
         <TextField
           fullWidth
@@ -437,51 +205,19 @@ const ProductForm = ({
           onChange={handleImageChange}
           InputLabelProps={{ shrink: true }}
           variant="standard"
+          inputRef={fileInputRef}
         />
         {imagePreview && (
           <Box sx={{ mt: 2 }}>
             <img
               src={imagePreview}
-              alt="Product preview"
+              alt="Xem trước sản phẩm"
               style={{ maxWidth: "200px", borderRadius: "5px" }}
             />
           </Box>
         )}
-        {predictionLoading && (
-          <Alert severity="info" sx={{ mt: 2 }}>
-            <CircularProgress size={20} sx={{ mr: 1 }} />
-            Đang nhận diện hình ảnh, vui lòng chờ...
-          </Alert>
-        )}
-        {predictionError && (
-          <Alert severity="error" sx={{ mt: 2 }}>
-            {predictionError}
-          </Alert>
-        )}
-        {prediction && !predictionLoading && (
-          <Alert
-            severity={
-              prediction === "ripe"
-                ? "success"
-                : prediction === "semiripe"
-                ? "info"
-                : "warning"
-            }
-            sx={{ mt: 2 }}
-          >
-            {prediction === "ripe"
-              ? "Sản phẩm đã chín, sẵn sàng để bán!"
-              : prediction === "semiripe"
-              ? "Sản phẩm chín một phần, có thể bán nhưng nên kiểm tra kỹ!"
-              : "Sản phẩm chưa chín, bạn nên chờ thêm trước khi bán."}
-          </Alert>
-        )}
-        {formatConfidences() && (
-          <Alert severity="info" sx={{ mt: 2 }}>
-            {formatConfidences()}
-          </Alert>
-        )}
       </Grid>
+
       <Grid item xs={12}>
         <TextField
           fullWidth
@@ -496,6 +232,7 @@ const ProductForm = ({
           variant="standard"
         />
       </Grid>
+
       <Grid item xs={12}>
         <TextField
           fullWidth
@@ -513,6 +250,7 @@ const ProductForm = ({
           variant="standard"
         />
       </Grid>
+
       <Grid item xs={12}>
         <FormControl fullWidth variant="standard">
           <InputLabel shrink>Farm</InputLabel>
@@ -539,7 +277,7 @@ const ProductForm = ({
   );
 };
 
-// Component chính
+// ====== Main component ======
 const AddFarmProductForm = () => {
   const navigate = useNavigate();
   const {
@@ -554,16 +292,7 @@ const AddFarmProductForm = () => {
     contractError,
     setWalletError,
   } = useWeb3Actions();
-  const {
-    prediction,
-    predictionLoading,
-    predictionError,
-    formattedMessage,
-    dialogOpen,
-    setDialogOpen,
-    predict,
-    formatConfidences,
-  } = useImagePrediction();
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
@@ -572,8 +301,13 @@ const AddFarmProductForm = () => {
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [openConfirm, setOpenConfirm] = useState(false);
+  const [openImageResult, setOpenImageResult] = useState(false);
+  const [imageResultMessage, setImageResultMessage] = useState("");
+  const [imageResultIsError, setImageResultIsError] = useState(false);
+  const [imageCheckLoading, setImageCheckLoading] = useState(false);
   const [fruitId, setFruitId] = useState(null);
   const user = JSON.parse(localStorage.getItem("user")) || {};
+  const fileInputRef = useRef(null);
 
   const {
     register,
@@ -584,19 +318,21 @@ const AddFarmProductForm = () => {
     defaultValues: {
       name: "",
       category: "",
+      quality: "A",
       price: "",
       quantity: "",
       description: "",
-      productiondate: new Date().toISOString().split("T")[0], // Giá trị mặc định là ngày hiện tại
+      productiondate: new Date().toISOString().split("T")[0],
       expirydate: new Date(new Date().setMonth(new Date().getMonth() + 1))
         .toISOString()
-        .split("T")[0], // Giá trị mặc định là 1 tháng sau
+        .split("T")[0],
       farm_id: "",
     },
   });
 
   const product = watch();
 
+  // ====== Fetch farms ======
   useEffect(() => {
     if (!user.email) {
       navigate("/dang-nhap");
@@ -608,7 +344,7 @@ const AddFarmProductForm = () => {
       try {
         setFarmsLoading(true);
         const response = await fetch(
-          `${BACKEND_URL}/farms/user?email=${user.email}`,
+          `${BACKEND_URL}/farms/user?email=${encodeURIComponent(user.email)}`,
           {
             headers: {
               "Content-Type": "application/json",
@@ -617,11 +353,11 @@ const AddFarmProductForm = () => {
           }
         );
         if (!response.ok) {
-          const errorData = await response.json();
+          const errorData = await response.json().catch(() => ({}));
           throw new Error(errorData.error || "Không thể lấy danh sách farm");
         }
         const data = await response.json();
-        if (data.length > 0) {
+        if (Array.isArray(data) && data.length > 0) {
           setFarms(data);
         } else {
           setError("Không tìm thấy farm của bạn! Vui lòng tạo farm trước.");
@@ -644,32 +380,106 @@ const AddFarmProductForm = () => {
     }
   }, [success, navigate]);
 
-  const handleImageChange = async (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        setError("Hình ảnh quá lớn! Vui lòng chọn hình ảnh dưới 5MB.");
-        return;
+  const fileToBase64 = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = reject;
+    });
+
+  const checkImageQuality = async (file) => {
+    setImageCheckLoading(true);
+    try {
+      const base64 = await fileToBase64(file);
+      const prompt =
+        "Xem hình ảnh này của một sản phẩm nông nghiệp. Hình ảnh có cho thấy dấu hiệu hư hỏng, thối rữa hoặc bị hỏng không? Trả lời 'CÓ' nếu có, 'KHÔNG' nếu không, sau đó giải thích ngắn gọn bằng tiếng Việt.";
+      const requestBody = {
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType: file.type,
+                  data: base64,
+                },
+              },
+            ],
+          },
+        ],
+      };
+
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(requestBody),
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error("Lỗi khi gọi API Gemini");
       }
-      if (!product.category) {
-        setError("Vui lòng chọn loại trái cây trước khi upload hình ảnh!");
-        return;
-      }
-      setImageFile(file);
-      setImagePreview(URL.createObjectURL(file));
-      if (
-        [
-          "Dua Hau",
-          "Mang Cut",
-          "Trai Thanh Long",
-          "Trai Xoai",
-          "Vu Sua",
-          "Thom",
-        ].includes(product.category)
-      ) {
-        const result = await predict(file, product.category);
-      }
+
+      const data = await response.json();
+      const text = data.candidates[0].content.parts[0].text.trim();
+      const isDamaged = text.toUpperCase().startsWith("CÓ");
+      const reason = text.substring(text.indexOf(" ") + 1).trim() || text;
+
+      return { isDamaged, reason };
+    } finally {
+      setImageCheckLoading(false);
     }
+  };
+
+  const handleImageChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 5 * 1024 * 1024) {
+      setImageResultMessage("Hình ảnh quá lớn! Vui lòng chọn hình ảnh dưới 5MB.");
+      setImageResultIsError(true);
+      setOpenImageResult(true);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    setImagePreview(previewUrl);
+
+    try {
+      const { isDamaged, reason } = await checkImageQuality(file);
+      if (isDamaged) {
+        setImageResultMessage(`Hình ảnh cho thấy sản phẩm hỏng hoặc hư: ${reason}`);
+        setImageResultIsError(true);
+        setOpenImageResult(true);
+        setImageFile(null);
+        setImagePreview(null);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        URL.revokeObjectURL(previewUrl);
+      } else {
+        setImageResultMessage(`Hình ảnh hợp lệ: ${reason}`);
+        setImageResultIsError(false);
+        setOpenImageResult(true);
+        setImageFile(file);
+      }
+    } catch (err) {
+      setImageResultMessage("Lỗi khi kiểm tra hình ảnh bằng AI: " + err.message);
+      setImageResultIsError(true);
+      setOpenImageResult(true);
+      setImageFile(null);
+      setImagePreview(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      URL.revokeObjectURL(previewUrl);
+    }
+  };
+
+  const handleImageResultClose = () => {
+    setOpenImageResult(false);
+    setImageResultMessage("");
+    setImageResultIsError(false);
   };
 
   const handleUpdateWallet = async () => {
@@ -677,8 +487,9 @@ const AddFarmProductForm = () => {
       await updateWalletAddress(user.email);
       setWalletError(null);
       setError(null);
+      // Refresh farms
       const response = await fetch(
-        `${BACKEND_URL}/farms/user?email=${user.email}`,
+        `${BACKEND_URL}/farms/user?email=${encodeURIComponent(user.email)}`,
         {
           headers: {
             "Content-Type": "application/json",
@@ -687,11 +498,11 @@ const AddFarmProductForm = () => {
         }
       );
       if (!response.ok) {
-        const errorData = await response.json();
+        const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.error || "Không thể lấy danh sách farm");
       }
       const data = await response.json();
-      if (data.length > 0) {
+      if (Array.isArray(data) && data.length > 0) {
         setFarms(data);
       } else {
         setError("Không tìm thấy farm của bạn! Vui lòng tạo farm trước.");
@@ -725,7 +536,7 @@ const AddFarmProductForm = () => {
         body: formData,
       });
       if (!response.ok) {
-        const errorData = await response.json();
+        const errorData = await response.json().catch(() => ({}));
         throw new Error(
           errorData.error || errorData.details || "Lỗi khi upload lên IPFS"
         );
@@ -746,183 +557,232 @@ const AddFarmProductForm = () => {
     }
   };
 
+  // Thêm vào catalog (tên hàm vẫn là fruit để không phải redeploy)
   const addFruitCatalog = async (fruitType) => {
     try {
-      const gasEstimate = await contract.methods
+      let gasEstimate;
+      try {
+        gasEstimate = await contract.methods
+          .addFruitCatalog(
+            fruitType,
+            `Mô tả về ${fruitType}`,
+            "Theo mùa",
+            "Giàu dinh dưỡng",
+            "Bảo quản phù hợp loại hàng",
+            [`${fruitType} Nhóm 1`, `${fruitType} Nhóm 2`]
+          )
+          .estimateGas({ from: account });
+      } catch (e) {
+        console.error("estimateGas addFruitCatalog failed:", e);
+        let reason = extractRevertReason(e);
+        throw new Error(`Ước tính gas cho addFruitCatalog thất bại: ${reason}`);
+      }
+
+      const tx = await contract.methods
         .addFruitCatalog(
           fruitType,
           `Mô tả về ${fruitType}`,
-          "Tháng 8 - Tháng 12",
-          "Chứa nhiều vitamin",
-          "Bảo quản khô ráo",
-          [`${fruitType} Giống 1`, `${fruitType} Giống 2`]
-        )
-        .estimateGas({ from: account });
-
-      console.log("Ước tính gas cho addFruitCatalog:", gasEstimate);
-
-      const transactionResult = await contract.methods
-        .addFruitCatalog(
-          fruitType,
-          `Mô tả về ${fruitType}`,
-          "Tháng 8 - Tháng 12",
-          "Chứa nhiều vitamin",
-          "Bảo quản khô ráo",
-          [`${fruitType} Giống 1`, `${fruitType} Giống 2`]
+          "Theo mùa",
+          "Giàu dinh dưỡng",
+          "Bảo quản phù hợp loại hàng",
+          [`${fruitType} Nhóm 1`, `${fruitType} Nhóm 2`]
         )
         .send({
           from: account,
           gas: Math.floor(Number(gasEstimate) * 1.5),
         });
 
-      console.log("Đã thêm fruitType vào catalog:", fruitType);
-      return transactionResult;
+      console.log("addFruitCatalog tx:", tx?.transactionHash);
+      return tx;
     } catch (error) {
-      console.error("Lỗi khi thêm fruitType vào catalog:", error);
-      throw new Error("Không thể thêm fruitType vào catalog: " + error.message);
+      console.error("Lỗi khi thêm loại vào catalog:", error);
+      let reason = extractRevertReason(error);
+      throw new Error(`Không thể thêm vào catalog: ${reason}`);
     }
   };
 
+  // Hàm trích xuất lý do revert từ error
+  const extractRevertReason = (error) => {
+    if (!error) return "Lỗi không xác định";
+    
+    // In ra toàn bộ error để debug
+    console.error("Full error object:", JSON.stringify(error, null, 2));
+    
+    if (error.message && error.message.includes("revert")) {
+      // Ví dụ: "Returned error: execution reverted: Your reason"
+      const parts = error.message.split("reverted:");
+      return parts[1] ? parts[1].trim() : "Không có lý do cụ thể";
+    }
+    
+    if (error.reason) {
+      return error.reason;
+    }
+    
+    if (error.data && error.data.message) {
+      return error.data.message;
+    }
+    
+    if (error.data) {
+      return JSON.stringify(error.data);
+    }
+    
+    return error.message || "Lỗi nội bộ JSON-RPC";
+  };
+
+  // Harvest (ghi bước lên chain) — đã fix theo require trong contract
   const harvestFruit = async (fruitType, origin, farmId, quality, quantity) => {
     try {
-      console.log("Tham số gọi harvestFruit:", {
+      console.log("[harvestFruit] params:", {
         fruitType,
         origin,
         farmId,
         quality,
         quantity,
-        account,
       });
 
-      // Kiểm tra farmId đã được đăng ký chưa
+      // 1) Kiểm tra farm đã đăng ký (đúng với require trong contract)
       let farmExists = false;
       try {
-        const farmData = await contract.methods.getFarmData(farmId).call();
-        console.log("Farm Data:", farmData);
-        farmExists = farmData[0].length > 0;
+        farmExists = await contract.methods.isFarmRegistered(farmId).call();
+        console.log("[isFarmRegistered]", farmId, "=>", farmExists);
       } catch (error) {
-        console.log("Farm chưa tồn tại:", error.message);
-        throw new Error("Farm chưa được đăng ký trên blockchain!");
+        console.warn("isFarmRegistered lỗi:", error);
+        let reason = extractRevertReason(error);
+        throw new Error(`Không kiểm tra được farm trên blockchain: ${reason}`);
       }
-
       if (!farmExists) {
         throw new Error("Farm chưa được đăng ký trên blockchain!");
       }
 
-      // Kiểm tra xem fruitType đã tồn tại trong fruitCatalog chưa
+      // 2) Đảm bảo loại đã có trong catalog (fruitCatalogs[_fruitType].name != "")
       let catalogExists = false;
       try {
         const catalog = await contract.methods
           .getFruitCatalog(fruitType)
           .call();
-        console.log("Fruit Catalog Data:", catalog);
-        catalogExists = catalog[0].length > 0;
+        catalogExists = (catalog?.[0] ?? "").length > 0;
+        console.log("[getFruitCatalog] exists?", catalogExists);
       } catch (error) {
-        console.log("Fruit type chưa tồn tại trong catalog:", error.message);
+        console.warn("getFruitCatalog lỗi:", error);
+        let reason = extractRevertReason(error);
+        console.warn(`getFruitCatalog thất bại: ${reason}`);
       }
 
       if (!catalogExists) {
-        console.log("Đang thêm fruitType vào catalog...");
-        await addFruitCatalog(fruitType);
+        // Chỉ Owner/Manager mới được gọi addFruitCatalog (onlyAuthorized)
+        const owner = await contract.methods.owner().call();
+        const isManager = await contract.methods
+          .authorizedManagers(account)
+          .call();
+        if (owner.toLowerCase() === account.toLowerCase() || isManager) {
+          await addFruitCatalog(fruitType);
+        } else {
+          throw new Error(
+            `Loại "${fruitType}" chưa có trong catalog. Vui lòng nhờ Owner/Manager thêm trước.`
+          );
+        }
       }
 
-      // Gọi harvestFruit với tham số quantity
-      const gasEstimate = await contract.methods
-        .harvestFruit(fruitType, origin, farmId, quality, quantity)
-        .estimateGas({ from: account });
-      console.log("Ước tính gas cho harvestFruit:", gasEstimate);
+      // 3) Ước tính gas — nếu fail ở đây thường là do require sẽ revert
+      let gasEstimate;
+      try {
+        gasEstimate = await contract.methods
+          .harvestFruit(fruitType, origin, farmId, quality, quantity)
+          .estimateGas({ from: account });
+      } catch (e) {
+        console.error("estimateGas harvestFruit failed:", e);
+        let reason = extractRevertReason(e);
+        throw new Error(
+          `Giao dịch sẽ bị từ chối: ${reason}. Kiểm tra lại farm đăng ký, loại catalog, quantity > 0.`
+        );
+      }
 
-      const transactionResult = await contract.methods
-        .harvestFruit(fruitType, origin, farmId, quality, quantity)
-        .send({
-          from: account,
-          gas: Math.floor(Number(gasEstimate) * 1.5),
-        });
+      // 4) Gửi tx
+      let tx;
+      try {
+        tx = await contract.methods
+          .harvestFruit(fruitType, origin, farmId, quality, quantity)
+          .send({
+            from: account,
+            gas: Math.floor(Number(gasEstimate) * 1.5),
+          });
+      } catch (e) {
+        console.error("send harvestFruit failed:", e);
+        let reason = extractRevertReason(e);
+        throw new Error(`Gửi giao dịch thất bại: ${reason}`);
+      }
 
-      const fruitId =
-        transactionResult.events.StepRecorded.returnValues.fruitId;
-      console.log("Đã thu hoạch trái cây, fruitId:", fruitId);
-      return fruitId.toString();
+      console.log("harvestFruit tx:", tx?.transactionHash, tx?.events);
+
+      // Đọc fruitId từ event
+      const emittedFruitId =
+        tx?.events?.StepRecorded?.returnValues?.fruitId ||
+        tx?.events?.FruitHarvested?.returnValues?.fruitId ||
+        tx?.events?.Harvested?.returnValues?.fruitId;
+
+      if (!emittedFruitId) {
+        console.warn(
+          "Không tìm thấy fruitId trong events, events=",
+          tx?.events
+        );
+        throw new Error("Không đọc được fruitId từ sự kiện.");
+      }
+      return emittedFruitId.toString();
     } catch (error) {
       console.error("Lỗi chi tiết khi gọi harvestFruit:", error);
-      throw new Error(
-        "Không thể thu hoạch trái cây trên blockchain: " + error.message
-      );
+      throw new Error("Không thể ghi nhận thu hoạch: " + error.message);
     }
   };
 
+  // ====== Submit (bước 1: validate/harvest) ======
   const onSubmit = async (data) => {
-    console.log("Bắt đầu onSubmit với dữ liệu:", data);
     if (!account || !contract) {
       setError("Vui lòng kết nối ví MetaMask và khởi tạo hợp đồng!");
-      console.log("Lỗi: Ví MetaMask hoặc hợp đồng chưa được khởi tạo.");
       return;
     }
 
-    if (
-      [
-        "Dua Hau",
-        "Mang Cut",
-        "Trai Thanh Long",
-        "Trai Xoai",
-        "Vu Sua",
-        "Thom",
-      ].includes(data.category) &&
-      imageFile
-    ) {
-      if (!prediction) {
-        setError("Vui lòng chờ nhận diện hình ảnh trước khi thêm sản phẩm!");
-        console.log("Lỗi: Chưa nhận diện hình ảnh.");
-        return;
-      }
-      if (prediction !== "ripe" && prediction !== "semiripe") {
-        setError("Sản phẩm chưa chín! Vui lòng chọn sản phẩm đã chín để thêm.");
-        console.log("Lỗi: Sản phẩm chưa chín, prediction:", prediction);
-        return;
-      }
-    }
-
     try {
-      console.log("Kiểm tra vai trò Producer từ backend...");
-      const response = await axios.get("http://localhost:3000/check-role", {
+      // Kiểm tra vai trò Producer (backend)
+      const response = await axios.get(`${BACKEND_URL}/check-role`, {
         headers: { "x-ethereum-address": account },
       });
       const { role } = response.data;
-      console.log("Vai trò người dùng:", role);
       if (role !== "Producer") {
-        throw new Error("Chỉ Producer mới có thể thu hoạch trái cây!");
+        throw new Error("Chỉ Producer mới có thể thu hoạch sản phẩm!");
       }
 
-      console.log("Kiểm tra vai trò owner hoặc manager...");
+      // Không chặn nếu không phải Owner/Manager (việc add catalog đã xử lý ở harvestFruit)
       const owner = await contract.methods.owner().call();
       const isManager = await contract.methods
         .authorizedManagers(account)
         .call();
-      console.log("Owner:", owner, "Is Manager:", isManager);
       if (owner.toLowerCase() !== account.toLowerCase() && !isManager) {
-        throw new Error(
-          "Bạn không có quyền thêm loại trái cây vào catalog! Vui lòng yêu cầu owner hoặc manager thực hiện."
+        console.warn(
+          "Tài khoản không phải Owner/Manager. Vẫn tiếp tục quy trình harvest."
         );
       }
 
-      console.log("Gọi harvestFruit...");
       const farm = farms.find((f) => f.id === data.farm_id);
-      const fruitId = await harvestFruit(
-        data.category,
-        "Vietnam",
-        farm.farm_name,
-        prediction || "ripe",
-        parseInt(data.quantity)
+      if (!farm) throw new Error("Không tìm thấy farm đã chọn.");
+
+      // LƯU Ý: Contract dùng _farmId là string đã registerFarm — ở đây dùng farm.farm_name
+      const newFruitId = await harvestFruit(
+        data.category, // _fruitType
+        "Việt Nam", // _origin
+        farm.farm_name, // _farmId (string, đúng cái đã registerFarm)
+        data.quality || "Tiêu chuẩn", // _quality
+        parseInt(data.quantity, 10) // _quantity
       );
-      console.log("Fruit ID nhận được:", fruitId);
-      setFruitId(fruitId);
+
+      setFruitId(newFruitId);
       setOpenConfirm(true);
     } catch (error) {
       console.error("Lỗi trong onSubmit:", error);
-      setError("Không thể thêm sản phẩm: " + error.message);
+      setError("Không thể thêm sản phẩm: " + (error?.message || String(error)));
     }
   };
 
+  // ====== Confirm (bước 2: upload ảnh (nếu có) + set hash + gọi API backend) ======
   const confirmSubmit = async (data) => {
     setOpenConfirm(false);
     setLoading(true);
@@ -930,75 +790,84 @@ const AddFarmProductForm = () => {
     setSuccess(null);
 
     try {
-      console.log("Bắt đầu confirmSubmit với dữ liệu:", data);
       const productCode = generateProductCode(data.name);
-      console.log("Product Code:", productCode);
-
       const fruitType = data.category;
-      let ipfsHash = imageFile
-        ? await uploadToIPFS(imageFile)
-        : fruitHashMapping[fruitType];
-      console.log("IPFS Hash:", ipfsHash);
-      if (!ipfsHash) {
-        throw new Error("Loại trái cây không được hỗ trợ!");
+
+      // Upload ảnh nếu có
+      let ipfsHash = "";
+      if (imageFile) {
+        ipfsHash = await uploadToIPFS(imageFile);
       }
 
-      console.log("Gọi setFruitHash trên blockchain...");
-      let gasLimit;
-      try {
-        const gasEstimate = await contract.methods
-          .setFruitHash(fruitType, ipfsHash)
-          .estimateGas({ from: account });
-        gasLimit = Math.floor(Number(gasEstimate) * 1.2);
-        console.log("Ước tính gas cho setFruitHash:", gasEstimate);
-      } catch (err) {
-        gasLimit = 1000000;
-        console.error("Lỗi ước tính gas, sử dụng mặc định:", err);
+      // Chỉ set hash nếu có ảnh
+      if (ipfsHash) {
+        let gasEstimate;
+        try {
+          gasEstimate = await contract.methods
+            .setFruitHash(fruitType, ipfsHash)
+            .estimateGas({ from: account });
+        } catch (e) {
+          console.error("estimateGas setFruitHash failed:", e);
+          let reason = extractRevertReason(e);
+          throw new Error(`Ước tính gas cho setFruitHash thất bại: ${reason}`);
+        }
+
+        let tx;
+        try {
+          tx = await contract.methods
+            .setFruitHash(fruitType, ipfsHash)
+            .send({
+              from: account,
+              gas: Math.floor(Number(gasEstimate) * 1.5),
+            });
+        } catch (e) {
+          console.error("send setFruitHash failed:", e);
+          let reason = extractRevertReason(e);
+          throw new Error(`Gửi giao dịch setFruitHash thất bại: ${reason}`);
+        }
+
+        console.log("setFruitHash tx:", tx?.transactionHash);
       }
 
-      const setFruitHashResult = await contract.methods
-        .setFruitHash(fruitType, ipfsHash)
-        .send({
-          from: account,
-          gas: gasLimit,
-        });
-      console.log("setFruitHash transaction result:", setFruitHashResult);
-
+      // Gửi về backend
       const productData = {
         name: data.name,
         productcode: productCode,
-        category: data.category,
+        category: data.category, // nhóm thực phẩm
         description: data.description,
         price: data.price,
         quantity: data.quantity,
         productdate: data.productiondate,
         expirydate: data.expirydate,
         farm_id: data.farm_id,
-        email: user.email,
-        frontendHash: ipfsHash,
+        email: (JSON.parse(localStorage.getItem("user")) || {}).email,
+        frontendHash: ipfsHash || "",
         fruitId: fruitId,
+        quality: data.quality,
       };
-      console.log("Dữ liệu gửi đến API /products:", productData);
 
       const addProductResult = await addFruitProduct(productData, {
         "x-ethereum-address": account,
       });
-      console.log("Kết quả từ API /products:", addProductResult);
+      console.log("Kết quả /products:", addProductResult);
 
       setSuccess("Thêm sản phẩm thành công!");
     } catch (err) {
       console.error("Lỗi trong confirmSubmit:", err);
       let errorMessage = "Không thể thêm sản phẩm. Vui lòng thử lại sau.";
+      let reason = extractRevertReason(err);
       if (err.code === -32603) {
-        errorMessage = "Lỗi giao dịch blockchain: Kiểm tra Hardhat node.";
-      } else if (err.message.includes("out of gas")) {
+        errorMessage = `Lỗi giao dịch blockchain: ${reason}. Vui lòng kiểm tra Hardhat node.`;
+      } else if ((err.message || "").includes("out of gas")) {
         errorMessage = "Giao dịch hết gas.";
-      } else if (err.message.includes("revert")) {
-        errorMessage = "Hợp đồng từ chối giao dịch.";
-      } else if (err.message.includes("Failed to fetch")) {
+      } else if ((err.message || "").includes("revert")) {
+        errorMessage = `Hợp đồng từ chối giao dịch: ${reason}`;
+      } else if ((err.message || "").includes("Failed to fetch")) {
         errorMessage = "Không thể kết nối đến backend.";
-      } else if (err.message.includes("IPFS")) {
+      } else if ((err.message || "").includes("IPFS")) {
         errorMessage = err.message;
+      } else {
+        errorMessage = reason;
       }
       setError(errorMessage);
     } finally {
@@ -1006,6 +875,7 @@ const AddFarmProductForm = () => {
     }
   };
 
+  // ====== Render ======
   return (
     <Box sx={{ p: 3, maxWidth: "600px", margin: "0 auto" }}>
       <Paper
@@ -1071,6 +941,7 @@ const AddFarmProductForm = () => {
             {contractError}
           </Alert>
         )}
+
         {!account && !web3Loading && (
           <Box sx={{ mb: 3 }}>
             <Button
@@ -1088,6 +959,7 @@ const AddFarmProductForm = () => {
             </Button>
           </Box>
         )}
+
         {!contract && account && !web3Loading && (
           <Alert severity="error" sx={{ mb: 3 }}>
             Hợp đồng thông minh chưa được khởi tạo. Vui lòng kiểm tra Hardhat
@@ -1104,19 +976,9 @@ const AddFarmProductForm = () => {
               farms={farms}
               product={product}
               imagePreview={imagePreview}
-              prediction={prediction}
-              predictionLoading={predictionLoading}
-              predictionError={predictionError}
-              formatConfidences={formatConfidences}
+              fileInputRef={fileInputRef}
             />
             <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 3 }}>
-              {console.log("Trạng thái nút Thêm sản phẩm:", {
-                loading,
-                account,
-                contract,
-                web3Loading: web3Loading ?? false,
-                predictionLoading,
-              })}
               <Button
                 type="submit"
                 variant="contained"
@@ -1126,8 +988,8 @@ const AddFarmProductForm = () => {
                   !account ||
                   !contract ||
                   (web3Loading ?? false) ||
-                  predictionLoading ||
-                  farmsLoading
+                  farmsLoading ||
+                  imageCheckLoading
                 }
                 sx={{
                   textTransform: "none",
@@ -1143,35 +1005,37 @@ const AddFarmProductForm = () => {
         )}
       </Paper>
 
-      {/* Dialog cho thông báo nhận diện */}
-      <Dialog
-        open={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        maxWidth="md"
-        fullWidth
-      >
-        <DialogTitle>
-          <strong style={{ color: "#1976D2" }}>Kết quả nhận diện</strong>
-        </DialogTitle>
-        <DialogContent dividers>
-          <div dangerouslySetInnerHTML={{ __html: formattedMessage }} />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDialogOpen(false)} color="primary">
-            Đóng
-          </Button>
-        </DialogActions>
-      </Dialog>
-
+      {/* Dialog xác nhận ghi blockchain */}
       <Dialog open={openConfirm} onClose={() => setOpenConfirm(false)}>
         <DialogTitle>Xác nhận thêm sản phẩm</DialogTitle>
         <DialogContent>
-          Bạn có chắc muốn thêm sản phẩm này? Giao dịch sẽ được ghi lên
-          blockchain.
+          Bạn có chắc muốn thêm sản phẩm này? Giao dịch sẽ được ghi lên blockchain.
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenConfirm(false)}>Hủy</Button>
           <Button onClick={() => confirmSubmit(product)}>Xác nhận</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Dialog kết quả kiểm tra hình ảnh */}
+      <Dialog open={openImageResult} onClose={handleImageResultClose}>
+        <DialogTitle>
+          {imageResultIsError ? "Cảnh báo hình ảnh" : "Kết quả kiểm tra hình ảnh"}
+        </DialogTitle>
+        <DialogContent>
+          {imageCheckLoading ? (
+            <Box sx={{ display: "flex", justifyContent: "center", p: 2 }}>
+              <CircularProgress />
+              <Typography sx={{ ml: 2 }}>Đang kiểm tra hình ảnh...</Typography>
+            </Box>
+          ) : (
+            <Typography>{imageResultMessage}</Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleImageResultClose}>
+            {imageResultIsError ? "Đóng" : "OK"}
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

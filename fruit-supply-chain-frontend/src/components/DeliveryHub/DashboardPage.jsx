@@ -89,7 +89,7 @@ const DashboardPage = () => {
         </Typography>
         <Typography variant="body1">
           <strong>Tên người bán:</strong>{" "}
-          {getProducerInfo ? getProducerInfo().name : "Lưu Quân"}
+          {getProducerInfo ? getProducerInfo().name : "Thị Nguyên"}
         </Typography>
         <Typography variant="body1">
           <strong>Địa chỉ ví:</strong>{" "}

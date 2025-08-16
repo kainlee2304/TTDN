@@ -36,21 +36,106 @@ export const Web3Provider = ({ children }) => {
     console.log("Cập nhật ví thành công:", await response.json());
   };
 
+  const addHardhatNetwork = async () => {
+    try {
+      await window.ethereum.request({
+        method: "wallet_addEthereumChain",
+        params: [
+          {
+            chainId: "0x539", // 1337 in hex
+            chainName: "Hardhat Local",
+            nativeCurrency: {
+              name: "ETH",
+              symbol: "ETH",
+              decimals: 18,
+            },
+            rpcUrls: ["http://127.0.0.1:8545/"],
+            blockExplorerUrls: null,
+          },
+        ],
+      });
+      console.log("Đã thêm mạng Hardhat vào MetaMask");
+    } catch (error) {
+      console.error("Lỗi khi thêm mạng Hardhat:", error);
+      if (error.code === 4001) {
+        throw new Error("Bạn đã từ chối thêm mạng Hardhat.");
+      } else if (error.code === -32601) {
+        throw new Error("MetaMask không hỗ trợ phương thức này.");
+      } else {
+        throw new Error("Không thể thêm mạng Hardhat: " + extractErrorMessage(error));
+      }
+    }
+  };
+
+  const switchToHardhatNetwork = async () => {
+    try {
+      await window.ethereum.request({
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: "0x539" }],
+      });
+      console.log("Đã chuyển sang mạng Hardhat");
+    } catch (switchError) {
+      console.error("Lỗi khi chuyển mạng:", switchError);
+      if (switchError.code === 4902) {
+        await addHardhatNetwork();
+        await switchToHardhatNetwork(); // Thử lại
+      } else {
+        throw new Error("Không thể chuyển sang mạng Hardhat: " + extractErrorMessage(switchError));
+      }
+    }
+  };
+
+  const extractErrorMessage = (error) => {
+    if (!error) return "Lỗi không xác định";
+
+    if (error.code === -32603) {
+      if (error.message.includes("invalid block tag")) {
+        return "Block tag không hợp lệ. Kiểm tra Hardhat node và đảm bảo blockchain đang chạy.";
+      }
+      return "Lỗi JSON-RPC nội bộ. Vui lòng kiểm tra kết nối Hardhat node và reset mạng trong MetaMask.";
+    }
+    if (error.code === 4001) {
+      return "Bạn đã từ chối kết nối ví MetaMask.";
+    }
+    if (error.message.includes("permissions request already pending")) {
+      return "Yêu cầu quyền truy cập đang chờ xử lý. Vui lòng mở MetaMask và xác nhận.";
+    }
+    if (error.message.includes("Internal JSON-RPC error")) {
+      return "Lỗi JSON-RPC nội bộ từ MetaMask. Hãy thử reset tài khoản MetaMask (Cài đặt > Nâng cao > Reset tài khoản) và thêm lại mạng Hardhat.";
+    }
+
+    return error.message || "Lỗi kết nối ví MetaMask không xác định.";
+  };
+
   const connectWallet = async () => {
     try {
       if (!window.ethereum) {
-        throw new Error("MetaMask không được cài đặt!");
+        throw new Error("MetaMask không được cài đặt! Vui lòng cài đặt MetaMask.");
       }
 
       const web3 = new Web3(window.ethereum);
       console.log("Đã khởi tạo Provider");
 
-      const chainId = await web3.eth.getChainId();
-      console.log("Chain ID:", chainId);
+      // Kiểm tra và chuyển mạng trước khi yêu cầu accounts
+      const currentChainId = await web3.eth.getChainId();
+      console.log("Chain ID hiện tại:", currentChainId);
 
-      const accounts = await window.ethereum.request({
-        method: "eth_requestAccounts",
-      });
+      if (Number(currentChainId) !== 1337) {
+        await switchToHardhatNetwork();
+      }
+
+      // Kiểm tra block mới nhất
+      const latestBlock = await web3.eth.getBlockNumber();
+      console.log("Block mới nhất:", latestBlock);
+
+      // Kiểm tra nếu đã có accounts (đã kết nối)
+      let accounts = await window.ethereum.request({ method: "eth_accounts" });
+      if (accounts.length === 0) {
+        // Yêu cầu kết nối nếu chưa
+        accounts = await window.ethereum.request({
+          method: "eth_requestAccounts",
+        });
+      }
       const account = accounts[0];
 
       const contractAddresses = await fetch(
@@ -66,30 +151,40 @@ export const Web3Provider = ({ children }) => {
       );
 
       const contractBytecode = await web3.eth.getCode(
-        contractAddresses.FruitSupplyChain
+        contractAddresses.FruitSupplyChain,
+        "latest"
       );
       console.log(
         "Bytecode tại địa chỉ FruitSupplyChain:",
         contractBytecode.substring(0, 100) + "..."
       );
+      if (contractBytecode === "0x") {
+        throw new Error("Không tìm thấy bytecode tại địa chỉ FruitSupplyChain. Vui lòng redeploy hợp đồng.");
+      }
 
       const governmentRegulatorBytecode = await web3.eth.getCode(
-        contractAddresses.GovernmentRegulator
+        contractAddresses.GovernmentRegulator,
+        "latest"
       );
       console.log(
         "Bytecode tại địa chỉ GovernmentRegulator:",
         governmentRegulatorBytecode.substring(0, 100) + "..."
       );
+      if (governmentRegulatorBytecode === "0x") {
+        throw new Error("Không tìm thấy bytecode tại địa chỉ GovernmentRegulator. Vui lòng redeploy hợp đồng.");
+      }
 
       const contract = new web3.eth.Contract(
         contractData.abi,
-        contractAddresses.FruitSupplyChain
+        contractAddresses.FruitSupplyChain,
+        { handleRevert: true }
       );
       console.log("Hợp đồng FruitSupplyChain:", contract);
 
       const governmentRegulator = new web3.eth.Contract(
         governmentRegulatorData.abi,
-        contractAddresses.GovernmentRegulator
+        contractAddresses.GovernmentRegulator,
+        { handleRevert: true }
       );
       console.log("Hợp đồng GovernmentRegulator:", governmentRegulator);
 
@@ -110,14 +205,17 @@ export const Web3Provider = ({ children }) => {
 
       return account;
     } catch (error) {
-      console.error("Lỗi khi kết nối ví MetaMask:", error);
+      console.error("Lỗi chi tiết khi kết nối ví MetaMask:", error);
+      console.error("Full error object:", JSON.stringify(error, null, 2));
+
+      let errorMessage = extractErrorMessage(error);
       setWeb3State((prev) => ({
         ...prev,
-        walletError: error.message,
+        walletError: errorMessage,
         loading: false,
         isInitialized: false,
       }));
-      throw error;
+      throw new Error(errorMessage);
     }
   };
 
@@ -180,9 +278,8 @@ export const Web3Provider = ({ children }) => {
       }
     } catch (error) {
       console.error("Lỗi khi thực hiện giao dịch:", error);
-      throw new Error(
-        error.message || "Không thể thực hiện giao dịch blockchain!"
-      );
+      let errorMessage = extractErrorMessage(error);
+      throw new Error(errorMessage);
     }
   };
 
@@ -210,7 +307,8 @@ export const Web3Provider = ({ children }) => {
       return { transactionHash: result.transactionHash };
     } catch (error) {
       console.error("Lỗi khi thêm manager:", error);
-      throw new Error(error.message || "Không thể thêm manager!");
+      let errorMessage = extractErrorMessage(error);
+      throw new Error(errorMessage);
     }
   };
 
@@ -248,7 +346,7 @@ export const Web3Provider = ({ children }) => {
         if (isMounted) {
           setWeb3State((prev) => ({
             ...prev,
-            walletError: error.message,
+            walletError: extractErrorMessage(error),
             loading: false,
             isInitialized: false,
           }));
@@ -309,8 +407,8 @@ export const Web3Provider = ({ children }) => {
     <Web3Context.Provider
       value={{
         ...web3State,
-        fruitSupplyChain: web3State.contract, // Đổi tên contract thành fruitSupplyChain
-        governmentRegulatorContract: web3State.governmentRegulator, // Đổi tên governmentRegulator thành governmentRegulatorContract
+        fruitSupplyChain: web3State.contract,
+        governmentRegulatorContract: web3State.governmentRegulator,
         connectWallet,
         updateWalletAddress,
         resetAccount,
